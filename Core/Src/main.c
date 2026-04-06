@@ -121,110 +121,121 @@ int main(void)
   MX_USART1_UART_Init();
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
+      USART_Printf("System Ready - Mode 0 Active\n");
+      /* USER CODE END 2 */
 
-  /* USER CODE END 2 */
+      while (1) {
+          // ======================================================
+          // 1. PRIORITAS: HANDLING INTERUPSI EXTI (PB0)
+          // ======================================================
+          if (exti_flag == 1) {
+              uint16_t led_backup = GPIOA->ODR & 0x00FF;
 
-  /* Infinite loop */
-  /* USER CODE BEGIN WHILE */
-  while (1)
-  {
-    /* USER CODE END WHILE */
+              USART_Printf("!!! INTERUPSI DETECTED !!!\n");
+              SetLEDs(0xFF);       // Nyalakan semua LED
+              HAL_Delay(5000);     // Freeze 5 detik
 
-    /* USER CODE BEGIN 3 */
-	  // ==========================================
-	      // 1. PRIORITAS UTAMA: TANGKAP INTERUPSI EXTI (PB0)
-	      // ==========================================
-	      if (exti_flag == 1) {
-	          uint16_t led_sebelumnya = GPIOA->ODR & 0x00FF; // Simpan status LED terakhir
-	          SetLEDs(0xFF);       // 0xFF = 11111111 (Nyalakan semua 8 LED)
-	          USART_Printf("INTERUPSI! Semua LED Nyala 5 Detik\n");
-	          HAL_Delay(5000);     // Tahan 5 detik
-	          SetLEDs(led_sebelumnya); // Kembalikan LED ke status semula
-	          exti_flag = 0;       // Turunkan bendera
-	          HAL_Delay(200);      // Anti-bouncing
-	      }
+              SetLEDs(led_backup); // Restore kondisi sebelumnya
+              exti_flag = 0;
+              HAL_Delay(200);
+          }
 
-	      // ==========================================
-	      // 2. PEMBACAAN TOMBOL 1 (GANTI MODE - PA8)
-	      // ==========================================
-	      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_8) == GPIO_PIN_SET) {
-	          if (btn_mode_state == 0) {
-	              mode++;
-	              if (mode > 2) mode = 0; // Reset ke mode 0
-	              SetLEDs(0x00);          // Matikan LED saat ganti mode
+          // ======================================================
+          // 2. INPUT: TOMBOL PINDAH MODE (PA8)
+          // ======================================================
+          if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_8) == GPIO_PIN_SET) {
+              if (btn_mode_state == 0) {
+                  mode = (mode + 1) % 4; // Rotasi mode 0-3
 
-	              if (mode == 0) USART_Printf("Mode 0: Shift Left\n");
-	              else if (mode == 1) USART_Printf("Mode 1: Chart Gunung\n");
-	              else if (mode == 2) USART_Printf("Mode 2: Potensio ADC\n");
+                  // Reset Output saat pindah mode
+                  SetLEDs(0x00);
+                  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7, GPIO_PIN_RESET);
 
-	              btn_mode_state = 1;     // Kunci sampai tombol dilepas
-	              HAL_Delay(50);          // Debouncing
-	          }
-	      } else {
-	          btn_mode_state = 0; // Tombol sudah dilepas
-	      }
+                  // Reset variabel spesifik mode
+                  if (mode == 1) { var1 = 0; jenis_gunung = 0; }
 
-	      // ==========================================
-	      // 3. EKSEKUSI MODE
-	      // ==========================================
-	      switch(mode) {
-	          case 0: // MODE 0: 8 LED nyala bergantian (Shift Left)
-	              for (int i = 0; i < 8; i++) {
-	                  // Keluar dari animasi SEGERA jika ada interupsi atau tombol ditekan
-	                  if (exti_flag == 1) break;
-	                  if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_8) == GPIO_PIN_SET) break;
+                  // Debugging Output
+                  switch(mode) {
+                      case 0: USART_Printf("Mode 0: Shift Left\n"); break;
+                      case 1: USART_Printf("Mode 1: Chart Gunung\n"); break;
+                      case 2: USART_Printf("Mode 2: Potensio Bar Graph\n"); break;
+                      case 3: USART_Printf("Mode 3: RGB Control\n"); break;
+                  }
 
-	                  SetLEDs(1 << i); // Geser bit 1 ke kiri
-	                  HAL_Delay(200);  // Kecepatan animasi
-	              }
-	              break;
+                  btn_mode_state = 1;
+                  HAL_Delay(50);
+              }
+          } else {
+              btn_mode_state = 0;
+          }
 
-	          case 1: // MODE 1: Chart Gunung Kecil & Besar Bergantian
-	                        SetLEDs(0x00); // Pastikan 8 LED mati
+          // ======================================================
+          // 3. PROCESSING & OUTPUT: SWITCH MODE
+          // ======================================================
+          switch(mode) {
+              case 0: // SHIFT LEFT ANIMATION
+              {
+                  static uint8_t shift_idx = 0;
+                  SetLEDs(0x80 >> shift_idx);
+                  shift_idx = (shift_idx + 1) % 8;
+                  HAL_Delay(200);
+              }
+              break;
 
-	                        var1 += dir1; // Nilai grafik naik atau turun
+              case 1: // CHART GIGI GERGAJI (LOGIC ONLY)
+                  var1++;
+                  if (jenis_gunung == 0) { // Gunung Kecil
+                      if (var1 > 2) { var1 = 0; jenis_gunung = 1; }
+                      HAL_Delay(500);
+                  } else {                // Gunung Besar
+                      if (var1 > 52) { var1 = 0; jenis_gunung = 0; }
+                      HAL_Delay(50);
+                  }
+                  break;
 
-	                        // Cek sedang menggambar gunung yang mana
-	                        if (jenis_gunung == 0) {
-	                            // --- GUNUNG KECIL ---
-	                            if (var1 >= 2) {
-	                                dir1 = -1; // Sudah sampai puncak 2, saatnya turun
-	                            } else if (var1 <= 0) {
-	                                dir1 = 1;  // Sudah sampai bawah 0, saatnya naik
-	                                jenis_gunung = 1; // Ganti mode ke Gunung Besar!
-	                            }
-	                        } else {
-	                            // --- GUNUNG BESAR ---
-	                            if (var1 >= 52) {
-	                                dir1 = -1; // Sudah sampai puncak 52, saatnya turun
-	                            } else if (var1 <= 0) {
-	                                dir1 = 1;  // Sudah sampai bawah 0, saatnya naik
-	                                jenis_gunung = 0; // Ganti mode kembali ke Gunung Kecil!
-	                            }
-	                        }
+              case 2: // POTENSIOMETER TO BAR GRAPH (PA0-PA7)
+                  HAL_ADC_Start(&hadc1);
+                  if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK) {
+                      adc_value = 4095 - HAL_ADC_GetValue(&hadc1);
+                  }
+                  HAL_ADC_Stop(&hadc1);
 
-	                        HAL_Delay(50); // Kecepatan update grafik (ubah jadi 50 agar gunung besar tidak kelamaan)
-	                        break;
+                  uint8_t bars = (adc_value * 9) / 4096;
 
-	          case 2: // MODE 2: Potensiometer Pembagi LED
-	              HAL_ADC_Start(&hadc1);
-	              if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK) {
-	                  adc_value = HAL_ADC_GetValue(&hadc1); // Dapat nilai 0-4095
-	              }
-	              HAL_ADC_Stop(&hadc1);
+                  if (bars == 0) {
+                      SetLEDs(0x00); // Semua mati
+                  } else {
+                      // Geser bit 1 (0xFF) ke kiri sebanyak (8 - jumlah bar)
+                      SetLEDs((0xFF << (8 - bars)) & 0xFF);
+                  }
+                  HAL_Delay(50);
+                  break;
 
-	              // Mapping nilai ADC (0-4095) ke jumlah LED (0 sampai 8)
-	              uint8_t jumlah_led = (adc_value * 9) / 4096;
+              case 3: // POTENSIOMETER TO RGB LED (PB5, PB6, PB7)
+                  HAL_ADC_Start(&hadc1);
+                  if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK) {
+                      adc_value = HAL_ADC_GetValue(&hadc1);
+                  }
+                  HAL_ADC_Stop(&hadc1);
 
-	              // Nyalakan LED sesuai jumlah (contoh: 3 led = b00000111)
-	              SetLEDs((1 << jumlah_led) - 1);
+                  // Reset RGB Pins
+                  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7, GPIO_PIN_RESET);
 
-	              HAL_Delay(50);
-	              break;
-	      }
-	    }
+                  if (adc_value < 500)       HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET); // Merah
+                  else if (adc_value < 1000) HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET); // Hijau
+                  else if (adc_value < 1500) HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET); // Biru
+                  else if (adc_value < 2000) HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5|GPIO_PIN_6, GPIO_PIN_SET); // Kuning
+                  else if (adc_value < 2600) HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6|GPIO_PIN_7, GPIO_PIN_SET); // Cyan
+                  else if (adc_value < 3300) HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5|GPIO_PIN_7, GPIO_PIN_SET); // Magenta
+                  else                       HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7, GPIO_PIN_SET); // Putih
+
+                  HAL_Delay(50);
+                  break;
+          }
+      }
+  }
   /* USER CODE END 3 */
-}
+
 
 /**
   * @brief System Clock Configuration
@@ -372,6 +383,9 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_2|GPIO_PIN_3
                           |GPIO_PIN_4|GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7, GPIO_PIN_RESET);
 
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7, GPIO_PIN_RESET);
+
   /*Configure GPIO pins : PA0 PA1 PA2 PA3
                            PA4 PA5 PA6 PA7 */
   GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_2|GPIO_PIN_3
@@ -392,6 +406,13 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PB5 PB6 PB7 */
+  GPIO_InitStruct.Pin = GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
   HAL_NVIC_SetPriority(EXTI0_IRQn, 0, 0);
